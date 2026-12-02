@@ -8,20 +8,37 @@ import {
   X,
   Layers
 } from 'lucide-react';
+import { compressImageFile, VoiceSessionManager } from '../utils/mediaUtils';
 
 const ChatInput = ({ 
   onSendMessage, 
   onFileUpload, 
   onOpenStudio,
   attachedImages = [],
-  onRemoveAttachedImage
+  onRemoveAttachedImage,
+  onClearAttachedImages
 }) => {
   const [message, setMessage] = useState('');
   const textareaRef = useRef(null);
 
-  const [isListening, setIsListening] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState('idle'); // 'idle' | 'listening' | 'transcribing'
+  const isListening = voiceStatus === 'listening';
   const fileInputRef = useRef(null);
   const imageInputRef = useRef(null);
+
+  // Refs keep latest values accessible inside voice callbacks
+  const attachedImagesRef = useRef(attachedImages);
+  useEffect(() => {
+    attachedImagesRef.current = attachedImages;
+  }, [attachedImages]);
+
+  const voiceManagerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      voiceManagerRef.current?.cleanup();
+    };
+  }, []);
 
   const handleSend = () => {
     if (message.trim() || attachedImages.length > 0) {
@@ -30,41 +47,42 @@ const ChatInput = ({
     }
   };
 
-  const handleVoiceInput = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      alert("Your browser does not support Speech Recognition.");
+  const handleVoiceInput = (e) => {
+    if (voiceManagerRef.current?.isActive) {
+      voiceManagerRef.current.stop(false);
       return;
     }
 
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'en-US';
-    recognition.interimResults = false;
+    const manager = new VoiceSessionManager({
+      onInterimText: (liveText) => {
+        setMessage(liveText);
+      },
+      onFinalText: (finalText, detectedLang) => {
+        setMessage(finalText);
+        setTimeout(() => {
+          onSendMessage(finalText, attachedImagesRef.current, { detectedLang });
+          setMessage('');
+        }, 250);
+      },
+      onStatusChange: (status) => {
+        setVoiceStatus(status);
+        if (status === 'transcribing') {
+          setMessage((prev) => prev || 'Processing voice...');
+        }
+      },
+      onError: (errMsg) => {
+        setVoiceStatus('idle');
+        alert(errMsg);
+      }
+    });
 
-    recognition.onstart = () => {
-      setIsListening(true);
-    };
+    voiceManagerRef.current = manager;
+    manager.start();
 
-    recognition.onresult = (event) => {
-      const transcript = event.results[0][0].transcript;
-      setMessage(transcript);
-      
-      setTimeout(() => {
-        onSendMessage(transcript, attachedImages);
-        setMessage('');
-      }, 500);
-    };
-
-    recognition.onerror = (event) => {
-      console.error("Speech recognition error:", event.error);
-      setIsListening(false);
-    };
-
-    recognition.onend = () => {
-      setIsListening(false);
-    };
-
-    recognition.start();
+    // If Shift+Click triggers continuous mode hint, keep clean without changing UI
+    if (e?.shiftKey) {
+      // Reserved hook if user uses continuous turn chaining via ChatPage
+    }
   };
 
   const handleKeyDown = (e) => {
@@ -74,29 +92,42 @@ const ChatInput = ({
     }
   };
 
-  // Handles Document or Image Upload (supports single or multiple)
+  // Handles Document, Audio/Media, or Multi-Image Upload with smart compression & validation
   const handleFileUpload = async (e) => {
-    const files = Array.from(e.target.files);
-    if (!files || files.length === 0) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
 
-    for (const file of files) {
-      const formData = new FormData();
-      formData.append('file', file);
-      
+    for (const rawFile of files) {
+      if (rawFile.size > 25 * 1024 * 1024) {
+        alert(`${rawFile.name} exceeds the 25 MB upload limit.`);
+        continue;
+      }
+
       try {
-        const uploadMsg = `Uploading ${file.name}...`;
-        setMessage(uploadMsg);
+        const fileToUpload = rawFile.type?.startsWith('image/')
+          ? await compressImageFile(rawFile)
+          : rawFile;
+
+        const formData = new FormData();
+        formData.append('file', fileToUpload);
+
+        setMessage(`Processing ${rawFile.name}...`);
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 45000);
 
         const response = await fetch('/api/upload', {
           method: 'POST',
           body: formData,
+          signal: controller.signal
         });
-        
+
+        clearTimeout(timeoutId);
         const data = await response.json();
-        
+
         if (response.ok) {
           if (onFileUpload) {
-            onFileUpload(data.extractedText, file.name, data.base64, data.mimeType);
+            onFileUpload(data.extractedText, rawFile.name, data.base64, data.mimeType || fileToUpload.type);
           }
           setMessage('');
         } else {
@@ -104,13 +135,12 @@ const ChatInput = ({
           setMessage('');
         }
       } catch (error) {
-        console.error("Upload error:", error);
-        alert("Failed to connect to the server for upload.");
+        console.error('Upload error:', error);
+        alert(error.name === 'AbortError' ? 'Upload timed out. Please try a smaller file.' : 'Failed to connect to the server for upload.');
         setMessage('');
       }
     }
 
-    // Reset input value so same file can be uploaded again if needed
     e.target.value = '';
   };
 
@@ -130,12 +160,29 @@ const ChatInput = ({
           <div className="tray-label">
             <Layers size={13} color="#6366f1" />
             <span>{attachedImages.length} {attachedImages.length === 1 ? 'image' : 'images'} attached (Comparison & Vision enabled)</span>
+            {onClearAttachedImages && attachedImages.length > 1 && (
+              <button
+                type="button"
+                onClick={onClearAttachedImages}
+                style={{
+                  marginLeft: 'auto',
+                  background: 'none',
+                  border: 'none',
+                  color: 'inherit',
+                  fontSize: '0.75rem',
+                  cursor: 'pointer',
+                  textDecoration: 'underline'
+                }}
+              >
+                Clear
+              </button>
+            )}
           </div>
           <div className="attached-thumbnails-list">
             {attachedImages.map((img, idx) => (
               <div key={idx} className="attached-thumbnail-item">
                 <img 
-                  src={img.base64?.startsWith('data:') ? img.base64 : `data:${img.mimeType || 'image/jpeg'};base64,${img.base64}`} 
+                  src={img.src || (img.base64?.startsWith('data:') ? img.base64 : `data:${img.mimeType || 'image/jpeg'};base64,${img.base64}`)} 
                   alt={img.filename || `Image ${idx + 1}`} 
                 />
                 <span className="thumb-badge">#{idx + 1}</span>
@@ -161,7 +208,7 @@ const ChatInput = ({
           type="file" 
           ref={fileInputRef} 
           style={{ display: 'none' }} 
-          accept=".pdf,.doc,.docx,.txt,.rtf,.md,.csv,.xlsx,.xls,.ods,.pptx,.ppt,.odp,.json,.xml,.yaml,.yml,.py,.js,.html,.css,.sql,.mp3,.wav,.m4a,.mp4,.mov,.webm"
+          accept=".pdf,.doc,.docx,.txt,.rtf,.md,.csv,.xlsx,.xls,.ods,.pptx,.ppt,.odp,.json,.xml,.yaml,.yml,.py,.js,.html,.css,.sql,.mp3,.wav,.m4a,.mp4,.mov,.webm,.ogg"
           onChange={handleFileUpload} 
         />
         <input 
@@ -173,7 +220,7 @@ const ChatInput = ({
           onChange={handleFileUpload} 
         />
 
-        <button className="action-btn" title="Upload Document or Spreadsheet (PDF/DOCX/XLSX/CSV/TXT)" onClick={() => fileInputRef.current.click()}>
+        <button className="action-btn" title="Upload Document, Audio, or Spreadsheet" onClick={() => fileInputRef.current.click()}>
           <Paperclip size={20} />
         </button>
         <button className="action-btn" title="Upload Image(s) (OCR / Recognition / Compare)" onClick={() => imageInputRef.current.click()}>
@@ -190,7 +237,13 @@ const ChatInput = ({
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Message lev ai, generate images (/image ...), or ask questions about files..."
+          placeholder={
+            voiceStatus === 'listening'
+              ? 'Listening... speak in any language (click mic to finish)'
+              : voiceStatus === 'transcribing'
+              ? 'Transcribing speech...'
+              : 'Message lev ai, generate images (/image ...), or ask questions about files...'
+          }
           rows="1"
         />
 
@@ -202,9 +255,9 @@ const ChatInput = ({
           <button 
             className={`action-btn ${isListening ? 'listening-btn' : ''}`} 
             onClick={handleVoiceInput} 
-            title="Use Voice"
+            title={isListening ? 'Stop Listening & Send' : 'Voice Input (English, Tamil, Hindi, Telugu, Malayalam & more)'}
           >
-            <Mic size={20} color={isListening ? '#ef4444' : undefined} />
+            <Mic size={20} color={isListening ? '#ef4444' : voiceStatus === 'transcribing' ? '#a5b4fc' : undefined} />
           </button>
         )}
       </div>

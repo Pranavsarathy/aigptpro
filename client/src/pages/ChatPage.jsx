@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { detectSpeechLanguage } from '../utils/mediaUtils';
 import Sidebar from '../components/Sidebar';
 import ChatInput from '../components/ChatInput';
 import Message from '../components/Message';
@@ -144,9 +145,11 @@ const ChatPage = () => {
     }
   });
 
-  // Attached media for Multi-image Vision & Comparison
+  // Attached media for Multi-image Vision, Follow-up Memory & Comparison
   const [attachedImages, setAttachedImages] = useState([]);
+  const [sessionImages, setSessionImages] = useState([]);
   const [fileContext, setFileContext] = useState(null);
+  const activeAbortRef = useRef(null);
 
   // Save gallery images on change
   useEffect(() => {
@@ -239,9 +242,10 @@ const ChatPage = () => {
     });
   }, [messages, currentSessionId]);
 
-  // Speech cleanup on unmount
+  // Speech & request cleanup on unmount
   useEffect(() => {
     return () => {
+      activeAbortRef.current?.abort();
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
@@ -277,6 +281,7 @@ const ChatPage = () => {
     if (!plainText.trim()) return;
 
     const speech = new SpeechSynthesisUtterance(plainText);
+    speech.lang = detectSpeechLanguage(plainText);
     speech.rate = 1.0;
     speech.pitch = 1.0;
 
@@ -295,14 +300,17 @@ const ChatPage = () => {
   };
 
   const handleNewSession = () => {
+    activeAbortRef.current?.abort();
     handleStopSpeech();
     setCurrentSessionId(Date.now());
     setMessages([]);
     setFileContext(null);
     setAttachedImages([]);
+    setSessionImages([]);
   };
 
   const handleSelectSession = (id) => {
+    activeAbortRef.current?.abort();
     handleStopSpeech();
     const session = sessions.find(s => s.id === id);
     if (session) {
@@ -310,6 +318,7 @@ const ChatPage = () => {
       setMessages(session.messages || []);
       setFileContext(null);
       setAttachedImages([]);
+      setSessionImages([]);
     }
   };
 
@@ -333,6 +342,7 @@ const ChatPage = () => {
   };
 
   const handleClearAllSessions = () => {
+    activeAbortRef.current?.abort();
     handleStopSpeech();
     setSessions([]);
     localStorage.removeItem('ai_lexer_sessions');
@@ -340,6 +350,7 @@ const ChatPage = () => {
     setMessages([]);
     setFileContext(null);
     setAttachedImages([]);
+    setSessionImages([]);
   };
 
   // Upload handler for universal files: documents, spreadsheets, presentations, media & images
@@ -391,19 +402,35 @@ const ChatPage = () => {
     setAttachedImages(prev => prev.filter((_, i) => i !== idx));
   };
 
-  // Send message with multi-image support
+  // Send message with multi-image support, follow-up visual memory & request cancellation
   const handleSendMessage = async (text, imagesToSend = []) => {
     const currentImages = imagesToSend.length > 0 ? imagesToSend : attachedImages;
     if (!text.trim() && currentImages.length === 0) return;
 
     handleStopSpeech();
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    const timeoutId = setTimeout(() => controller.abort(), 60000);
 
     // Check if this is an explicit image generation command
     const isImageGenCommand = /^\/image\s+/i.test(text.trim());
     if (isImageGenCommand) {
+      clearTimeout(timeoutId);
       const cleanPrompt = text.trim().replace(/^\/image\s+/i, '');
       handleStudioGenerate({ prompt: cleanPrompt, style: 'realistic', aspectRatio: '1:1' });
       return;
+    }
+
+    const activeFileImage =
+      fileContext?.base64 && fileContext?.mimeType?.startsWith('image/')
+        ? [{ base64: fileContext.base64, mimeType: fileContext.mimeType, filename: fileContext.filename }]
+        : [];
+    const newlyUploaded = [...currentImages, ...activeFileImage];
+    const priorMemoryImages = sessionImages;
+
+    if (newlyUploaded.length > 0) {
+      setSessionImages((prev) => [...prev, ...newlyUploaded].slice(-4));
     }
 
     // Add user message to UI
@@ -430,11 +457,13 @@ const ChatPage = () => {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({ 
           message: text, 
           history: history,
           fileContext: fileContext,
           images: currentImages,
+          sessionImages: priorMemoryImages,
           userId: userId || undefined 
         }),
       });
@@ -482,13 +511,16 @@ const ChatPage = () => {
       }
 
     } catch (error) {
-      console.error("Error communicating with backend:", error);
-      setMessages((prev) => [...prev, { 
-        id: Date.now() + 1, 
-        text: "Error communicating with AI engine. Please try again.", 
-        sender: 'ai' 
-      }]);
+      if (error.name !== 'AbortError') {
+        console.error("Error communicating with backend:", error);
+        setMessages((prev) => [...prev, { 
+          id: Date.now() + 1, 
+          text: "Error communicating with AI engine. Please try again.", 
+          sender: 'ai' 
+        }]);
+      }
     } finally {
+      clearTimeout(timeoutId);
       setIsTyping(false);
     }
   };
@@ -813,6 +845,7 @@ const ChatPage = () => {
             }}
             attachedImages={attachedImages}
             onRemoveAttachedImage={handleRemoveAttachedImage}
+            onClearAttachedImages={() => setAttachedImages([])}
           />
         </div>
       </div>
