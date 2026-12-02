@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { MessageSquarePlus, Trash2, X, Images, AlertTriangle } from 'lucide-react';
+import { MessageSquarePlus, Trash2, X, Images, AlertTriangle, LogOut, Shield } from 'lucide-react';
 
 const Sidebar = ({ 
   sessions = [], 
@@ -9,6 +9,10 @@ const Sidebar = ({
   onDeleteSession,
   onClearAllSessions,
   onOpenGallery,
+  user,
+  isAdmin = false,
+  onOpenAdmin,
+  onLogout,
   isOpen,
   onClose
 }) => {
@@ -133,6 +137,65 @@ const Sidebar = ({
             ))
           )}
         </div>
+
+        {user && (
+          <div
+            style={{
+              marginTop: 'auto',
+              paddingTop: '0.85rem',
+              borderTop: '1px solid var(--border-color)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.5rem'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0 0.25rem' }}>
+              {user.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || 'User'}
+                  style={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}
+                />
+              ) : null}
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: '0.85rem', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {user.displayName || user.email}
+                </div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {user.email}
+                </div>
+              </div>
+            </div>
+
+            {isAdmin && onOpenAdmin && (
+              <button
+                type="button"
+                className="sidebar-nav-btn"
+                onClick={() => {
+                  onOpenAdmin();
+                  if (onClose) onClose();
+                }}
+              >
+                <Shield size={15} />
+                <span>Admin Dashboard</span>
+              </button>
+            )}
+
+            {onLogout && (
+              <button
+                type="button"
+                className="sidebar-nav-btn"
+                onClick={() => {
+                  onLogout();
+                  if (onClose) onClose();
+                }}
+              >
+                <LogOut size={15} />
+                <span>Sign Out</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </>
   );

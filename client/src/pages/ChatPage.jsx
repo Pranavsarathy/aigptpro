@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import Sidebar from '../components/Sidebar';
 import ChatInput from '../components/ChatInput';
 import Message from '../components/Message';
@@ -105,6 +107,8 @@ const MarkdownMessage = ({
 );
 
 const ChatPage = () => {
+  const { currentUser, isAdmin, logout } = useAuth();
+  const navigate = useNavigate();
   const [messages, setMessages] = useState([]);
   const [isTyping, setIsTyping] = useState(false);
   
@@ -600,6 +604,13 @@ const ChatPage = () => {
         onDeleteSession={handleDeleteSession}
         onClearAllSessions={handleClearAllSessions}
         onOpenGallery={() => setIsGalleryOpen(true)}
+        user={currentUser}
+        isAdmin={isAdmin}
+        onOpenAdmin={() => navigate('/admin')}
+        onLogout={async () => {
+          await logout();
+          navigate('/', { replace: true });
+        }}
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
       />

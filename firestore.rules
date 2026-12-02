@@ -1,0 +1,207 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId} (must equal Firebase Auth request.auth.uid)
+    // Fields (all 10 required, no extraneous fields, no password/passwordHash):
+    //   - uid: string (required, immutable, must equal {userId}, 1-128 chars)
+    //   - fullName: string (required, 1-120 chars)
+    //   - email: string (required, immutable for owner, 3-254 chars)
+    //   - photoURL: string (required, 0-1000 chars; empty string or http(s) URL)
+    //   - createdAt: timestamp (required, immutable, must equal request.time on create)
+    //   - lastLoginAt: timestamp (required, must equal request.time on create and owner update)
+    //   - authProvider: string (required, in ['password', 'google.com', 'facebook.com'])
+    //   - status: string (required, in ['active', 'pending_verification', 'suspended'];
+    //             self-create/self-update only allows 'active' or 'pending_verification',
+    //             and a suspended user cannot un-suspend themselves)
+    //   - emailVerified: bool (required)
+    //   - role: string (required, in ['user', 'admin']; must be 'user' on self-create,
+    //           immutable for non-admin owners)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is authenticated
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Alias for consistency with standard rules library
+    function isAuthenticated() {
+      return isSignedIn();
+    }
+
+    // Check if the authenticated user owns the document path {userId}
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Check if the authenticated user is an admin via Custom Claims first,
+    // with safe fallback to their persisted role in /users/{uid}
+    function isAdmin() {
+      return isSignedIn() && (
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         'role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate document contains only allowed fields
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields were not modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string length bounds
+    function validStringLength(value, minLen, maxLen) {
+      return value is string && value.size() >= minLen && value.size() <= maxLen;
+    }
+
+    // Validate HTTP/HTTPS URL format
+    function isValidUrl(url) {
+      return url is string &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // Validate email format with 3-254 character bounds
+    function isValidEmail(email) {
+      return validStringLength(email, 3, 254) &&
+        email.matches("^[^\\s@]+@[^\\s@]+$");
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in both create and update)
+    // ===============================================================
+
+    function userAllowedFields() {
+      return [
+        'uid',
+        'fullName',
+        'email',
+        'photoURL',
+        'createdAt',
+        'lastLoginAt',
+        'authProvider',
+        'status',
+        'emailVerified',
+        'role'
+      ];
+    }
+
+    function isValidUser(data, userId) {
+      return hasRequiredFields(data, userAllowedFields()) &&
+             hasOnlyAllowedFields(data, userAllowedFields()) &&
+             !('password' in data) &&
+             !('passwordHash' in data) &&
+             validStringLength(data.uid, 1, 128) &&
+             data.uid == userId &&
+             validStringLength(data.fullName, 1, 120) &&
+             isValidEmail(data.email) &&
+             validStringLength(data.photoURL, 0, 1000) &&
+             (data.photoURL.size() == 0 || isValidUrl(data.photoURL)) &&
+             data.createdAt is timestamp &&
+             data.lastLoginAt is timestamp &&
+             data.authProvider is string &&
+             data.authProvider in ['password', 'google.com', 'facebook.com'] &&
+             data.status is string &&
+             data.status in ['active', 'pending_verification', 'suspended'] &&
+             data.emailVerified is bool &&
+             data.role is string &&
+             data.role in ['user', 'admin'];
+    }
+
+    function isValidOwnerStatusOnUpdate() {
+      return (resource.data.status != 'suspended' &&
+              request.resource.data.status in ['active', 'pending_verification']) ||
+             (resource.data.status == 'suspended' &&
+              request.resource.data.status == 'suspended');
+    }
+
+    function isValidOwnerUpdate(userId) {
+      return isOwner(userId) &&
+             isValidUser(request.resource.data, userId) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'fullName',
+               'photoURL',
+               'lastLoginAt',
+               'emailVerified',
+               'status',
+               'authProvider'
+             ]) &&
+             areImmutableFieldsUnchanged(['uid', 'email', 'createdAt', 'role']) &&
+             request.resource.data.lastLoginAt == request.time &&
+             isValidOwnerStatusOnUpdate();
+    }
+
+    function isValidAdminUpdate(userId) {
+      return isAdmin() &&
+             isValidUser(request.resource.data, userId) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'status',
+               'role',
+               'fullName'
+             ]) &&
+             areImmutableFieldsUnchanged([
+               'uid',
+               'email',
+               'createdAt',
+               'lastLoginAt',
+               'authProvider',
+               'photoURL',
+               'emailVerified'
+             ]);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // Owners may read their own profile; admins may read any user profile
+      allow get: if isOwner(userId) || isAdmin();
+
+      // Only admins may list/query the users collection (prevents PII enumeration)
+      allow list: if isAdmin();
+
+      // Users may create only their own profile with role locked to 'user',
+      // server-side timestamps, and non-suspended status
+      allow create: if isOwner(userId) &&
+                       isValidUser(request.resource.data, userId) &&
+                       request.resource.data.createdAt == request.time &&
+                       request.resource.data.lastLoginAt == request.time &&
+                       request.resource.data.role == 'user' &&
+                       request.resource.data.status in ['active', 'pending_verification'];
+
+      // Owners may update only allowed mutable profile/login fields;
+      // Admins may update status, role, and fullName
+      allow update: if isValidOwnerUpdate(userId) || isValidAdminUpdate(userId);
+
+      // Only admins may delete user documents
+      allow delete: if isAdmin();
+    }
+
+    // Default deny catch-all for all other collections and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
