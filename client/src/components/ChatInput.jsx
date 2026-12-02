@@ -190,7 +190,7 @@ const ChatInput = ({
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Message AI LEXER, generate images (/image ...), or ask questions about files..."
+          placeholder="Message lev ai, generate images (/image ...), or ask questions about files..."
           rows="1"
         />
 

@@ -34,8 +34,8 @@ const Sidebar = ({
       <div className={`sidebar ${isOpen ? 'open' : ''}`}>
         <div className="sidebar-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <img src="/logo.png" alt="AI LEXER Logo" style={{ width: 32, height: 32, borderRadius: 8 }} />
-            <span>AI LEXER</span>
+            <img src="/logo.png" alt="lev ai Logo" style={{ width: 32, height: 32, borderRadius: 8, objectFit: 'contain' }} />
+            <span>lev ai</span>
           </div>
           {onClose && (
             <button className="mobile-close-btn" onClick={onClose} title="Close Sidebar">

@@ -70,9 +70,9 @@ const LoginPage = () => {
     <div className="login-container">
       <div className="login-box">
         <div className="login-header">
-          <img src="/logo.png" alt="AI LEXER Logo" style={{ width: 48, height: 48, borderRadius: 12, marginBottom: 12 }} />
+          <img src="/logo.png" alt="lev ai Logo" style={{ width: 52, height: 52, borderRadius: 12, marginBottom: 12, objectFit: 'contain' }} />
           <h2>{isLogin ? 'Welcome Back' : 'Create Account'}</h2>
-          <p>Your intelligent AI LEXER</p>
+          <p>Your intelligent lev ai</p>
         </div>
 
         {error && <div className="error-message">{error}</div>}

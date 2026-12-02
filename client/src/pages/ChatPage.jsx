@@ -616,8 +616,8 @@ const ChatPage = () => {
               <Menu size={20} />
             </button>
             <div className="topbar-brand">
-              <Bot size={20} color="#6366f1" />
-              <span className="brand-name">AI LEXER</span>
+              <img src="/logo.png" alt="lev ai Logo" style={{ width: 26, height: 26, borderRadius: 6, objectFit: 'contain' }} />
+              <span className="brand-name">lev ai</span>
               <span className="multimodal-badge">MULTIMODAL</span>
             </div>
           </div>
@@ -727,7 +727,7 @@ const ChatPage = () => {
         <div className="chat-messages">
           {messages.length === 0 ? (
             <div className="empty-state">
-              <Bot size={64} color="#6366f1" />
+              <img src="/logo.png" alt="lev ai Logo" style={{ width: 72, height: 72, borderRadius: 16, objectFit: 'contain', boxShadow: '0 8px 28px rgba(0, 119, 255, 0.3)' }} />
               <h1>Multimodal AI Intelligence</h1>
               <p>Generate 4K/3D/anime images, perform natural language image edits, extract OCR text, recognize objects, and chat with lightning-fast reasoning.</p>
               <div className="quick-start-chips">

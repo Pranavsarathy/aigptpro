@@ -117,7 +117,7 @@ app.post('/api/chat', async (req, res) => {
       return res.end();
     }
 
-    const systemPrompt = `You are AI LEXER, an advanced multimodal AI assistant.
+    const systemPrompt = `You are lev ai, an advanced multimodal AI assistant.
 You possess high-level intelligence for conversation, code generation, in-depth visual image analysis, object recognition, and OCR text extraction.
 When asked to analyze an image, examine all objects, text, composition, colors, and contextual details thoroughly.
 When asked to create, draw, or generate an image, describe it vividly and provide the markdown image link:
